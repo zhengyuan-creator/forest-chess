@@ -8,7 +8,7 @@ if($env:ANDROID_HOME){
  $jar="$env:ANDROID_HOME/platforms/android-35/android.jar"
 }
 $w="$PWD/.tools/out"
-$apk="$PWD/release/ForestChess-1.0.1-test.apk"
+$apk="$PWD/release/ForestChess-1.0.2-test.apk"
 New-Item -Force -ItemType Directory $w,"$w/classes",release | Out-Null
 function Invoke-BuildStep($tool){ & $tool @args; if($LASTEXITCODE){throw "$tool failed"} }
 Invoke-BuildStep "$bt/aapt2.exe" compile --dir android-test/res -o "$w/res.zip"

@@ -54,6 +54,9 @@ export function fresh() {
     pin: "",
     recovery: "",
     sound: true,
+    music: true,
+    musicVolume: 32,
+    effectVolume: 60,
     animation: true,
     dots: true,
     captures: true,
@@ -157,7 +160,8 @@ const db = () =>
 export async function read(): Promise<State> {
   const d = await db();
   try {
-    return (await d.get("profile", 1)) ?? fresh();
+    const stored = await d.get("profile", 1);
+    return stored ? { ...fresh(), music: stored.sound, ...stored } : fresh();
   } finally {
     d.close();
   }

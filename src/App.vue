@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createAudio } from "./audio";
 import Bot from "./worker?worker&inline";
 import { shallowRef, ref, computed, watch, onMounted } from "vue";
 import { defineStore, storeToRefs } from "pinia";
@@ -47,22 +48,10 @@ let accept = () => {},
   elapsed = 0,
   continuous = 0,
   worker: Worker | undefined,
-  epoch = 0,
-  ac: AudioContext | undefined;
-function beep(freq = 440) {
-  if (!s.value.sound || !window.AudioContext) return;
-  try {
-    ac ??= new AudioContext();
-    const a = ac.createOscillator(),
-      b = ac.createGain();
-    a.frequency.value = freq;
-    b.gain.setValueAtTime(0.07, ac.currentTime);
-    b.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.2);
-    a.connect(b).connect(ac.destination);
-    a.start();
-    a.stop(ac.currentTime + 0.21);
-  } catch {}
-}
+  epoch = 0;
+const audio = createAudio();
+const activate = () => audio.activate(s.value, view.value === "play");
+watch([s, view], () => audio.sync(s.value, view.value === "play"));
 function cancel() {
   epoch++;
   worker?.terminate();
@@ -111,7 +100,10 @@ function begin(j: number) {
   const start = () =>
     write(
       (x) => run(x, "new", j),
-      () => go("play"),
+      () => {
+        go("play");
+        audio.cue("start");
+      },
     );
   if (s.value.active && g.value.ever)
     confirmAction("放弃上局将按失败结算，继续吗？", start);
@@ -124,8 +116,27 @@ function move(m: Move) {
     () => {
       if (!s.value.active) {
         go("end");
-        beep(receipt.value.result > 0 ? 880 : 270);
-      } else beep(capture ? 620 : 390);
+        audio.cue(
+          receipt.value.result > 0
+            ? "win"
+            : receipt.value.result < 0
+              ? "loss"
+              : "draw",
+        );
+      } else {
+        const delta = Math.abs(m.to - m.from);
+        audio.cue(
+          delta === 3 || delta === 28
+            ? "jump"
+            : capture
+              ? "capture"
+              : water(m.to)
+                ? "water"
+                : trap(m.to) === p.value.side
+                  ? "trap"
+                  : "place",
+        );
+      }
     },
   );
 }
@@ -157,6 +168,7 @@ function think(hint = false) {
         (x) => run(x, "hint", m),
         () => {
           selected.value = m.from;
+          audio.cue("hint");
         },
       );
     else move(m);
@@ -193,7 +205,7 @@ function tap(i: number) {
   if (busy.value || p.value.side !== 1 || hinting.value) return;
   if (p.value.b[i] > 0) {
     selected.value = selected.value === i ? -1 : i;
-    beep();
+    audio.cue("select");
     return;
   }
   const m = choices.value.find((x) => x.to === i);
@@ -225,7 +237,11 @@ function action(op: "hint" | "undo") {
     msg.value = "黄钻不足，还可以继续下棋哦";
     return;
   }
-  if (op === "undo") write((x) => run(x, op));
+  if (op === "undo")
+    write(
+      (x) => run(x, op),
+      () => audio.cue("undo"),
+    );
   else think(true);
 }
 function quit() {
@@ -233,7 +249,10 @@ function quit() {
   const f = () =>
     write(
       (x) => run(x, "give"),
-      () => go(s.value.g.ever ? "end" : "home"),
+      () => {
+        if (s.value.g.ever) audio.cue("loss");
+        go(s.value.g.ever ? "end" : "home");
+      },
     );
   if (g.value.ever) confirmAction("确认认输？这盘将按失败结算。", f);
   else f();
@@ -251,6 +270,9 @@ function leave() {
     );
 }
 onMounted(async () => {
+  document.addEventListener("click", activate, true);
+  document.addEventListener("keydown", activate, true);
+  document.addEventListener("visibilitychange", audio.visibility);
   try {
     s.value = await read();
     go("home");
@@ -394,12 +416,16 @@ function apply() {
       }
       for (const k of [
         "sound",
+        "music",
+
         "animation",
         "dots",
         "captures",
         "explain",
       ] as const)
         x[k] = f[k];
+      x.musicVolume = f.musicVolume;
+      x.effectVolume = f.effectVolume;
       x.name = f.name.trim() || "小棋手";
       x.face = f.face;
     },
@@ -407,6 +433,7 @@ function apply() {
   );
 }
 const toggles = {
+  music: "背景音乐",
   sound: "音效",
   animation: "动画",
   dots: "走法提示",
@@ -689,6 +716,22 @@ const summary = computed(() =>
       </div>
       <label v-for="(title, k) in toggles"
         >{{ title }}<input type="checkbox" v-model="form[k]"
+      /></label>
+      <label
+        >音乐音量 {{ form.musicVolume }}%<input
+          type="range"
+          min="0"
+          max="100"
+          v-model.number="form.musicVolume"
+          :disabled="!form.music"
+      /></label>
+      <label
+        >音效音量 {{ form.effectVolume }}%<input
+          type="range"
+          min="0"
+          max="100"
+          v-model.number="form.effectVolume"
+          :disabled="!form.sound"
       /></label>
       <button class="green" @click="apply">保存设置</button>
       <h3>家长管理</h3>
