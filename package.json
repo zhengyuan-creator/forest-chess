@@ -8,6 +8,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "desktop": "npm run build && node pack.mjs",
+    "check:v2": "node tests/v2.mjs && node tests/v2.mjs --offline && node tests/v2-scenarios.mjs",
     "check:ui": "node tests/ui.mjs",
     "check:offline": "node tests/offline.mjs",
     "league": "vitest run --config league.config.ts"

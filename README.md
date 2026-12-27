@@ -1,8 +1,8 @@
-# 森林斗兽棋 · Forest Chess
+# 森林棋乐园 · Forest Chess
 
-一款给孩子练习传统明棋斗兽棋的离线游戏。四位动物对手从入门到困难，支持走法提示、悔棋、自动续局、家长设置和黄钻积分。黄钻仅用于游戏内奖励，无充值、提现或广告。
+V2.0.0 包含森林斗兽棋和象棋翻翻棋。四位动物对手从入门到困难，支持提示、悔棋、独立续局和家长设置。斗兽棋使用黄钻，翻翻棋使用蓝钻，二者互不抵扣。无充值、提现或广告。
 
-![森林斗兽棋首页原型](prototype/home.png)
+![森林棋乐园首页原型](prototype/v2-home1366.jpg)
 
 ## 电脑开发
 
@@ -16,9 +16,15 @@ npm run dev
 
 浏览器打开终端显示的本机地址。运行 npm run desktop 可生成可双击打开的「森林斗兽棋.html」。存档保存在当前浏览器或应用的 IndexedDB，不跨设备同步。清除应用数据会删除记录。
 
+V2 保留旧版 HTML 文件名。同一存储来源首次打开会原地升级 V1 存档，旧版无法直接读取升级后的记录。隔离试用请使用新的浏览器配置。构建后可运行 npm run check:v2，详见 [P5 验证记录](docs/04-testing/v2-p5.md)。
+
 ## Android 测试包
 
-1.0.1 已在一台 Android 手机上验证可玩。平板和最低系统 Android 9 尚待实机验证。请使用新版 Android System WebView。手机验证使用 android-test 下的原生 WebView 容器，加载包内静态文件，无网络权限。android 目录为备选 Capacitor 工程，尚未验证构建。
+[下载森林棋乐园 V2.0.0 APK](https://github.com/zhengyuan-creator/forest-chess/releases/download/V2.0.0/ForestChess-2.0.0-test.apk) · [校验值](release/SHA256SUMS.txt)
+
+V2.0.0 已通过手机体验验证。同签名旧版请直接覆盖更新，勿卸载或清除数据。升级后原有黄钻和旧棋局归斗兽棋，翻翻棋独立初始化 100 蓝钻。
+
+平板和最低系统 Android 9 尚待实机验证。请使用新版 Android System WebView。手机验证使用 android-test 下的原生 WebView 容器，加载包内静态文件，无网络权限。android 目录为备选 Capacitor 工程，尚未验证构建。
 
 Windows 环境准备 PowerShell 7、JDK（本机使用 25）、Android SDK Platform 35 及 Build Tools 35.0.0。设置 JAVA_HOME 和 ANDROID_HOME 后执行
 

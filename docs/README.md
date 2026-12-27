@@ -8,3 +8,14 @@
 P2 [评审记录](06-decisions/002.md) · P3 [技术设计](02-design/architecture.md)
 
 [P6 浏览器验收报告](04-testing/p6.md)
+
+## 森林棋乐园 V2.0 · P6 浏览器集成测试已完成，待评审
+
+- [产品需求](01-requirements/v2/product-requirements.md)
+- [象棋翻翻棋规则契约](01-requirements/v2/banqi-rules.md)
+- [验收样例](01-requirements/v2/acceptance.md)
+- [已确认决策](06-decisions/003-v2.md)
+- [P2 交互原型](../prototype/v2.html) · [设计评审指南](02-design/v2-review.md)
+- [P3 总体设计](02-design/v2-architecture.md) · [双账本、迁移与交付](02-design/v2-storage.md)
+- [P4 计划](03-planning/v2-plan.md) · [P5 模块验证](04-testing/v2-p5.md)
+- [V2 P6 集成验证和体验优化](04-testing/v2-p6.md)

@@ -7,8 +7,8 @@ if($env:ANDROID_HOME){
  $bt="$env:ANDROID_HOME/build-tools/35.0.0"
  $jar="$env:ANDROID_HOME/platforms/android-35/android.jar"
 }
-$w="$PWD/.tools/out"
-$apk="$PWD/release/ForestChess-1.0.2-test.apk"
+$w="$PWD/.tools/out-v2"
+$apk="$PWD/release/ForestChess-2.0.0-test.apk"
 New-Item -Force -ItemType Directory $w,"$w/classes",release | Out-Null
 function Invoke-BuildStep($tool){ & $tool @args; if($LASTEXITCODE){throw "$tool failed"} }
 Invoke-BuildStep "$bt/aapt2.exe" compile --dir android-test/res -o "$w/res.zip"
@@ -28,5 +28,3 @@ Invoke-BuildStep "$java/java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose 
 Invoke-BuildStep "$bt/zipalign.exe" -c 4 $apk
 & "$bt/aapt.exe" dump badging $apk | Select-Object -First 10
 Get-FileHash $apk
-
-

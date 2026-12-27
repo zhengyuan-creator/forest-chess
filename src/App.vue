@@ -18,12 +18,168 @@ import {
 } from "./state";
 const store = defineStore("profile", () => ({ s: shallowRef(fresh()) }))();
 const { s } = storeToRefs(store);
+import BanBot from "./banqiWorker?worker&inline";
+import { legal as moves, visible, type Action } from "./banqi";
+import { blue } from "./state";
+import BanBoard from "./BanBoard.vue";
+const isBlue = ref(false);
+const hideAdvice = ref(false);
+const b = computed(() => s.value.banqi);
+const match = computed(() => b.value.g);
+const board = computed(() => match.value.p);
+const wallet = computed(() => (isBlue.value ? b.value : s.value));
+const currency = computed(() => (isBlue.value ? "蓝钻" : "黄钻"));
+const gameName = computed(() => (isBlue.value ? "象棋翻翻棋" : "森林斗兽棋"));
+const ranks = computed(() =>
+  isBlue.value
+    ? "翻棋新手 小小棋手 机灵小卒 跃马先锋 飞车能手 神炮高手 运筹小将 翻棋名将 翻棋大师 翻棋棋王".split(
+        " ",
+      )
+    : titles,
+);
+const levelOf = (honor: number) => limits.filter((x) => honor >= x).length;
+function enter(blueMode: boolean, target: string) {
+  isBlue.value = blueMode;
+  go(target);
+}
+function playBlue(m: Action) {
+  write(
+    (x) => blue(x, "move", m),
+    () => {
+      if (!b.value.active) {
+        go("end");
+        audio.cue(
+          receipt.value.result === 1
+            ? "win"
+            : receipt.value.result
+              ? "loss"
+              : "draw",
+        );
+      } else
+        audio.cue(
+          m.kind === "flip"
+            ? "select"
+            : m.kind === "trade"
+              ? "trap"
+              : m.kind === "kill"
+                ? "capture"
+                : "place",
+        );
+    },
+  );
+}
+function tapBlue(i: number) {
+  const q = board.value;
+  if (q.turn !== 1 || busy.value || hinting.value) return;
+  const v = q.b[i];
+  if (v !== 8 && v * q.color > 0) {
+    selected.value =
+      !hideAdvice.value && match.value.suggestion
+        ? i
+        : i === selected.value
+          ? -1
+          : i;
+    hideAdvice.value = true;
+    audio.cue("select");
+    return;
+  }
+  if (v === 8 && Math.abs(q.b[selected.value]) === 6) {
+    confirmAction("炮不能打暗棋。要改为翻开这枚棋子吗？", () =>
+      playBlue({ from: -1, to: i, kind: "flip" }),
+    );
+    return;
+  }
+  const m = moves(q).find(
+    (a) => a.to === i && (a.kind === "flip" || a.from === selected.value),
+  );
+  if (!m) {
+    if (s.value.explain)
+      msg.value =
+        selected.value < 0
+          ? "先选自己的棋子，或翻开一枚暗棋。"
+          : Math.abs(q.b[selected.value]) === 6
+            ? "炮直走，吃明子要恰好隔一个棋子。"
+            : "这里不能走，看看标出的落点。";
+    return;
+  }
+  if (m.kind === "trade")
+    confirmAction("这一步会相拼，两枚棋子都会消失。确定吗？", () =>
+      playBlue(m),
+    );
+  else playBlue(m);
+}
+function blueThink(hint: boolean) {
+  const q = board.value;
+  if (!b.value.active || q.turn !== (hint ? 1 : -1)) return;
+  const id = ++epoch,
+    rev = s.value.rev,
+    legal = moves(q),
+    started = performance.now();
+  hinting.value = hint;
+  const done = (move: Action) => {
+    if (
+      id !== epoch ||
+      document.hidden ||
+      rev !== s.value.rev ||
+      ask.value ||
+      msg.value ||
+      view.value !== "play"
+    )
+      return;
+    cancel();
+    if (hint)
+      write(
+        (x) => blue(x, "hint", move),
+        () => {
+          hideAdvice.value = false;
+          selected.value = move.from;
+          audio.cue("hint");
+        },
+      );
+    else playBlue(move);
+  };
+  function fail() {
+    if (id !== epoch) return;
+    if (hint) {
+      cancel();
+      msg.value = "提示失败，本次不收费";
+    } else done(legal[0]);
+  }
+  timer = window.setTimeout(fail, 1950);
+  try {
+    worker = new BanBot();
+    worker.onmessage = ({ data }) => {
+      if (id !== epoch) return;
+      const m = legal.find((a) => a.from === data?.from && a.to === data?.to);
+      if (!m) return fail();
+      clearTimeout(timer);
+      timer = window.setTimeout(
+        () => done(m),
+        Math.max(0, 500 - performance.now() + started),
+      );
+    };
+    worker.onerror = fail;
+    worker.postMessage({ p: visible(q), j: hint ? 2 : match.value.level });
+  } catch {
+    fail();
+  }
+}
+function blueService(op: "undo" | "hint") {
+  if (op === "undo")
+    write(
+      (x) => blue(x, "undo"),
+      () => audio.cue("undo"),
+    );
+  else if (cost(b.value, op) > b.value.cash)
+    msg.value = "蓝钻不足，还可以继续下棋哦";
+  else think(true);
+}
 const g = computed(() => s.value.g),
   p = computed(() => g.value.p);
 const rank = computed(
-  () => limits.filter((x) => s.value.honor >= x).length - 1,
+  () => limits.filter((x) => wallet.value.honor >= x).length - 1,
 );
-const receipt = computed(() => s.value.games[0]);
+const receipt = computed(() => wallet.value.games[0]);
 const view = ref("loading"),
   msg = ref(""),
   ask = ref(""),
@@ -61,6 +217,7 @@ function cancel() {
 }
 let authEpoch = 0;
 function go(v: string) {
+  hideAdvice.value = false;
   authEpoch++;
   cancel();
   selected.value = -1;
@@ -81,7 +238,9 @@ async function write(f: (x: State) => void, after?: () => void) {
   const d = structuredClone(s.value),
     count = elapsed;
   try {
-    if (d.active) d.g.seconds += count;
+    const current = isBlue.value ? d.banqi : d;
+    if (current.active) current.g.seconds += count;
+    d.continuous = continuous;
     f(d);
     await save(d);
     elapsed -= count;
@@ -99,13 +258,13 @@ async function write(f: (x: State) => void, after?: () => void) {
 function begin(j: number) {
   const start = () =>
     write(
-      (x) => run(x, "new", j),
+      (x) => (isBlue.value ? blue(x, "new", j) : run(x, "new", j)),
       () => {
         go("play");
         audio.cue("start");
       },
     );
-  if (s.value.active && g.value.ever)
+  if (wallet.value.active && wallet.value.g.ever)
     confirmAction("放弃上局将按失败结算，继续吗？", start);
   else start();
 }
@@ -141,6 +300,18 @@ function move(m: Move) {
   );
 }
 function think(hint = false) {
+  if (isBlue.value) {
+    if (
+      !busy.value &&
+      !worker &&
+      view.value === "play" &&
+      !document.hidden &&
+      !ask.value &&
+      !msg.value
+    )
+      blueThink(hint);
+    return;
+  }
   if (
     busy.value ||
     worker ||
@@ -245,6 +416,20 @@ function action(op: "hint" | "undo") {
   else think(true);
 }
 function quit() {
+  if (isBlue.value) {
+    cancel();
+    const f = () =>
+      write(
+        (x) => blue(x, "give"),
+        () => {
+          if (match.value.ever) audio.cue("loss");
+          go(match.value.ever ? "end" : "home");
+        },
+      );
+    if (match.value.ever) confirmAction("确认认输？这盘将按失败结算。", f);
+    else f();
+    return;
+  }
   cancel();
   const f = () =>
     write(
@@ -258,6 +443,10 @@ function quit() {
   else f();
 }
 function dismiss() {
+  if (view.value === "loading") {
+    location.reload();
+    return;
+  }
   msg.value = "";
   ask.value = "";
   think();
@@ -275,24 +464,30 @@ onMounted(async () => {
   document.addEventListener("visibilitychange", audio.visibility);
   try {
     s.value = await read();
+    continuous = s.value.continuous;
     go("home");
   } catch {
-    msg.value = "无法读取存档，请检查本地存储后刷新。";
+    msg.value =
+      "无法读取存档，原记录已保留。请关闭旧版窗口，再点下方按钮重试。";
   }
   setInterval(() => {
     if (
       view.value === "play" &&
       !document.hidden &&
-      s.value.active &&
+      wallet.value.active &&
+      !msg.value &&
+      !ask.value &&
       !busy.value
     ) {
       elapsed++;
       continuous++;
       if (continuous >= s.value.cfg.minutes * 60) {
         continuous = 0;
+        // 休息期间不接收搜索结果，关闭提示后由 think 重新接手。
+        cancel();
         msg.value = "看看远处，休息一下吧！";
       }
-    } else if (view.value !== "play") continuous = 0;
+    }
   }, 1000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
@@ -302,7 +497,7 @@ onMounted(async () => {
       pin.value = "";
       recover.value = "";
       cancel();
-      if (s.value.active && elapsed) write(() => {});
+      if (wallet.value.active && elapsed) write(() => {});
     } else think();
   });
 });
@@ -441,7 +636,7 @@ const toggles = {
   explain: "走错时解释",
 };
 function clearAll() {
-  confirmAction("清空本机所有战绩、黄钻和存档？", () =>
+  confirmAction("清空两款游戏所有战绩、黄钻、蓝钻和存档？", () =>
     confirmAction("无法撤销，确定清空？", () =>
       write(
         (x) => Object.assign(x, fresh(), { rev: x.rev }),
@@ -452,7 +647,7 @@ function clearAll() {
 }
 const summary = computed(() =>
   [-1, 0, 1, 2, 3].map((i) => {
-    const all = s.value.games.filter((a) => i < 0 || a.level === i);
+    const all = wallet.value.games.filter((a) => i < 0 || a.level === i);
     return {
       n: all.length,
       w: all.filter((a) => a.result === 1).length,
@@ -462,54 +657,101 @@ const summary = computed(() =>
 );
 </script>
 <template>
-  <header :inert="!!(msg || ask || busy)" v-if="view !== 'loading'">
-    <button v-if="view === 'home'" class="pad" @click="view = 'stats'">
-      <i :style="face(s.face)"></i>
-      <div>
-        {{ s.name }} · Lv.{{ rank + 1 }}<br /><small>{{ titles[rank] }}</small>
-        <progress
-          :value="s.honor"
-          :max="limits[rank + 1] || s.honor"
-        ></progress>
-      </div>
+  <header
+    :inert="!!(msg || ask || busy)"
+    v-if="view !== 'loading' && !(isBlue && view === 'play')"
+  >
+    <button v-if="view === 'home'" class="pad" @click="go('stats')">
+      <i :style="face(s.face)"></i>{{ s.name }}
     </button>
     <button v-else @click="leave">返回</button>
+    <button v-if="view === 'home'" @click="settings">设置</button>
     <button
+      v-else
       class="pad"
-      @click="
-        view === 'play' ? (msg = '对局结束后可在首页查看黄钻明细') : go('log')
-      "
+      @click="view === 'play' ? (msg = '对局结束后可查看明细') : go('log')"
     >
-      <Gem /> {{ s.cash }}
+      <Gem :class="{ blue: isBlue }" />{{ currency }} {{ wallet.cash }}
     </button>
   </header>
   <main :inert="!!(msg || ask || busy)" :class="{ motion: s.animation }">
-    <section v-if="view === 'home'">
-      <h1>森林<span>斗兽棋</span></h1>
-      <button class="go" @click="go('choose')">▶　开始挑战</button>
-      <button v-if="s.active" class="green" @click="go('play')">
-        继续对局
-      </button>
+    <section class="hall" v-if="view === 'home'">
+      <h1>森林<span>棋乐园</span></h1>
+      <div class="shelf">
+        <article v-for="(acc, i) in [s, b]" class="tile" :class="{ sky: i }">
+          <div class="art">
+            <template v-if="i"
+              ><span class="coin">車</span><span class="coin red">帥</span
+              ><span class="coin backpiece">✦</span></template
+            >
+            <template v-else
+              ><i v-for="n in [5, 6, 7]" :style="face(n)"></i
+            ></template>
+          </div>
+          <h2>{{ i ? "象棋翻翻棋" : "森林斗兽棋" }}</h2>
+          <div
+            class="row"
+            role="button"
+            tabindex="0"
+            @click="enter(!!i, 'log')"
+            @keydown.enter="enter(!!i, 'log')"
+          >
+            <Gem :class="{ blue: i }" />{{ i ? "蓝钻" : "黄钻" }}
+            {{ acc.cash }}　Lv.{{ levelOf(acc.honor) }}
+          </div>
+          <div>
+            <button
+              class="action"
+              @click="enter(!!i, acc.active ? 'play' : 'choose')"
+            >
+              {{ acc.active ? "继续对局" : i ? "翻棋挑战" : "开始挑战" }}
+            </button>
+            <button @click="enter(!!i, 'rules')">
+              {{ i ? "玩法" : "怎么玩" }}
+            </button>
+          </div>
+        </article>
+      </div>
       <footer>
-        <button @click="go('stats')">我的成绩</button
-        ><button @click="go('rules')">怎么玩</button
-        ><button @click="settings">设置</button>
+        <button @click="enter(false, 'stats')">我的成绩</button
+        ><button @click="enter(true, 'stats')">翻棋成绩</button>
       </footer>
     </section>
+    <BanBoard
+      v-if="view === 'play' && isBlue"
+      :p="visible(board)"
+      :last="board.last"
+      :hint="hideAdvice ? null : match.suggestion"
+      :selected="selected"
+      :hinting="hinting"
+      :level="match.level"
+      :cash="b.cash"
+      :undo="cost(b, 'undo')"
+      :fee="cost(b, 'hint')"
+      :dots="s.dots"
+      :captures="s.captures"
+      @leave="leave"
+      @tap="tapBlue"
+      @service="blueService"
+      @quit="quit"
+      @restart="begin(match.level)"
+    />
     <section v-if="view === 'choose'">
-      <h2 class="pad">选择你的对手</h2>
+      <h2 class="pad">{{ gameName }} · 选择你的对手</h2>
       <div class="cards">
         <button v-for="(n, j) in names" @click="begin(j)">
           <i :style="face(8 + j)"></i><strong>{{ n }}</strong
           ><em>{{ "★".repeat(j + 1) }}</em
           >{{ labels[j] }}
           <small v-if="s.cfg.on"
-            ><Gem />赢 +{{ s.cfg.win[j] }}　输 −{{ s.cfg.loss[j] }}</small
+            ><Gem :class="{ blue: isBlue }" />赢 +{{ s.cfg.win[j] }}　输 −{{
+              s.cfg.loss[j]
+            }}</small
           ><small v-else>自由练习</small><b>挑战</b>
         </button>
       </div>
     </section>
-    <section v-if="view === 'play'" class="game">
+    <section v-if="view === 'play' && !isBlue" class="game">
       <div class="pad">
         <i :style="face(8 + g.level)"></i>
         <div>
@@ -627,29 +869,30 @@ const summary = computed(() =>
           }}
         </h2>
         <div>
-          {{ names[receipt.level] }} · {{ receipt.steps }} 步 ·
+          {{ gameName }} · {{ names[receipt.level] }} · {{ receipt.steps }} 步 ·
           {{ receipt.seconds }} 秒
         </div>
         <div>
           {{ receipt.result < 0 ? "对方获胜 · " : "" }}{{ receipt.reason }}
         </div>
         <div class="gold">
-          <Gem />{{ receipt.amount > 0 ? "+" : "" }}{{ receipt.amount }}
+          <Gem :class="{ blue: isBlue }" />{{ receipt.amount > 0 ? "+" : ""
+          }}{{ receipt.amount }}
         </div>
-        <div>黄钻 {{ receipt.before }} → {{ s.cash }}</div>
-        <div>Lv.{{ rank + 1 }} {{ titles[rank] }} · {{ s.honor }} 荣誉</div>
-        <button class="go" @click="begin(g.level)">再来一局</button
+        <div>{{ currency }} {{ receipt.before }} → {{ wallet.cash }}</div>
+        <div>Lv.{{ rank + 1 }} {{ ranks[rank] }} · {{ wallet.honor }} 荣誉</div>
+        <button class="go" @click="begin(wallet.g.level)">再来一局</button
         ><button @click="go('choose')">换个对手</button
         ><button @click="go('home')">返回首页</button>
       </section>
     </article>
     <article v-if="view === 'stats'" class="sheet">
-      <h2>我的成绩</h2>
+      <h2>{{ gameName }} · 我的成绩</h2>
       <p>
-        {{ titles[rank] }} · 累计 {{ s.honor }} 钻 ·
+        {{ ranks[rank] }} · 累计 {{ wallet.honor }} 钻 ·
         {{
           limits[rank + 1]
-            ? "再赢 " + (limits[rank + 1] - s.honor) + " 钻升级"
+            ? "再赢 " + (limits[rank + 1] - wallet.honor) + " 钻升级"
             : "已满级"
         }}
       </p>
@@ -660,7 +903,7 @@ const summary = computed(() =>
             ? Math.round((summary[0].w / summary[0].n) * 100) + "%"
             : "—"
         }}
-        · {{ s.games.reduce((t, r) => t + r.seconds, 0) }} 秒
+        · {{ wallet.games.reduce((t, r) => t + r.seconds, 0) }} 秒
       </p>
       <p v-for="(a, i) in summary">
         {{ names[i - 1] || "合计" }}　{{ a.w }} 胜　{{ a.l }} 负　{{
@@ -668,21 +911,37 @@ const summary = computed(() =>
         }}
         和
       </p>
-      <button @click="go('log')">黄钻明细</button>
-      <p v-for="a in s.games.slice(0, 8)">
+      <button @click="go('log')">{{ currency }}明细</button>
+      <p v-for="a in wallet.games.slice(0, 8)">
         {{ new Date(a.time).toLocaleDateString() }} · {{ names[a.level] }} ·
         {{ ["负", "和", "胜"][a.result + 1] }} · {{ a.reason }}
       </p>
     </article>
     <article v-if="view === 'log'" class="sheet">
-      <h2>黄钻明细</h2>
-      <p v-for="r in s.log">
+      <h2>{{ currency }}明细</h2>
+      <p v-for="r in wallet.log">
         {{ new Date(r.time).toLocaleString() }}<br />{{ r.text }}　{{
           r.amount > 0 ? "+" : ""
         }}{{ r.amount }}　余额 {{ r.balance }}
       </p>
     </article>
-    <article v-if="view === 'rules'" class="sheet">
+    <article v-if="view === 'rules' && isBlue" class="sheet">
+      <h2>象棋翻翻棋</h2>
+      <p>
+        你先翻，第一枚就是你的颜色。以后翻到对方的棋也不换颜色。每回合翻一枚或走一步。
+      </p>
+      <p>
+        将、士、相、兵上下左右一格。同级相拼，两子一起消失。将吃士、相，士吃相，三者都吃车马炮。兵只杀将，士相都能吃兵。
+      </p>
+      <p>
+        车横竖走，不能越子。马斜走一格。车马都能吃任意敌子。炮直走，吃明子必须隔一枚棋，暗子也能当炮架。
+      </p>
+      <p>
+        吃光对手或让对手无路可走就赢。最后两子相拼、只剩一对炮、两马不同格色、同局面三次或连续60手静移判和。
+      </p>
+      <p>本轮翻过棋就不能悔棋。走法标记免费，智能提示另计。</p>
+    </article>
+    <article v-if="view === 'rules' && !isBlue" class="sheet">
       <h2>怎么玩</h2>
       <div class="atlas">
         <div v-for="(n, i) in beasts">
@@ -757,7 +1016,9 @@ const summary = computed(() =>
         >忘记密码？<input v-model="recover" placeholder="恢复码 + 新密码"
       /></label>
       <template v-if="admin">
-        <label>黄钻赏罚<input type="checkbox" v-model="form.cfg.on" /></label>
+        <label
+          >两款游戏赏罚<input type="checkbox" v-model="form.cfg.on"
+        /></label>
         <label v-for="(n, j) in names"
           >{{ n }} 赢<input
             type="number"
@@ -778,18 +1039,34 @@ const summary = computed(() =>
         <button @click="form.cfg = defaults()">恢复默认参数</button
         ><button @click="apply">保存设置</button>
         <label
-          >调整黄钻（可负）<input type="number" v-model.number="amount"
+          >调整<select v-model="isBlue">
+            <option :value="false">斗兽棋黄钻</option>
+            <option :value="true">翻翻棋蓝钻</option>
+          </select>
+          余额{{ wallet.cash }}<input type="number" v-model.number="amount"
         /></label>
         <input v-model="note" placeholder="原因" /><button
           @click="
-            confirmAction('确认调整 ' + amount + ' 钻？', () =>
-              write(
-                (x) => run(x, 'adjust', { amount, text: note }),
-                () => {
-                  amount = 0;
-                  note = '';
-                },
-              ),
+            confirmAction(
+              gameName +
+                ' · ' +
+                currency +
+                ' 余额 ' +
+                wallet.cash +
+                '，确认调整 ' +
+                amount +
+                '？',
+              () =>
+                write(
+                  (x) =>
+                    isBlue
+                      ? blue(x, 'adjust', { amount, text: note })
+                      : run(x, 'adjust', { amount, text: note }),
+                  () => {
+                    amount = 0;
+                    note = '';
+                  },
+                ),
             )
           "
         >
@@ -804,7 +1081,7 @@ const summary = computed(() =>
       <p>{{ msg || ask }}</p>
       <button v-if="ask" @click="dismiss">取消</button>
       <button @click="ask ? ((ask = ''), accept()) : dismiss()">
-        {{ ask ? "确认" : "知道了" }}
+        {{ ask ? "确认" : view === "loading" ? "重试" : "知道了" }}
       </button>
     </article>
   </div>
