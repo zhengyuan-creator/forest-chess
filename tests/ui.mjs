@@ -76,7 +76,7 @@ try {
   await page.getByText(/请家长保存/).waitFor();
   await click("知道了");
   await page.locator("input[placeholder=原因]").fill("亲子奖励");
-  await page.locator("input[type=number]").last().fill("5");
+  await page.locator("label").filter({has:page.locator("select")}).locator("input[type=number]").fill("5");
   await click("调整");
   await click("确认");
   await page.waitForFunction(() =>

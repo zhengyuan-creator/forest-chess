@@ -8,6 +8,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "desktop": "npm run build && node pack.mjs",
+    "check:v3-p6": "node tests/v3-p6.mjs && node tests/v3-life.mjs && node tests/v3-bench.mjs",
+    "check:v3": "node tests/v3.mjs && node tests/v3.mjs --offline",
     "check:v2": "node tests/v2.mjs && node tests/v2.mjs --offline && node tests/v2-scenarios.mjs",
     "check:ui": "node tests/ui.mjs",
     "check:offline": "node tests/offline.mjs",

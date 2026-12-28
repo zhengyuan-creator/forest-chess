@@ -1,3 +1,4 @@
+import { profile, validate } from "./go/match";
 import * as B from "./banqi";
 import { openDB } from "idb";
 import { advance, start, legal, type Position, type Move } from "./game";
@@ -56,7 +57,8 @@ type Receipt = {
 export function fresh() {
   return {
     rev: 0,
-    schemaVersion: 2,
+    schemaVersion: 3,
+    go: profile(),
     continuous: 0,
     banqi: {
       cash: 100,
@@ -280,7 +282,8 @@ export function migrate(old: Partial<State>): State {
   check(old, 63);
   if (!ok(old.rev) || !old.cfg) throw Error("缺少配置");
   if (old.schemaVersion !== undefined) {
-    if (old.schemaVersion !== 2 || !old.banqi) throw Error("未知存档版本");
+    if (![2, 3].includes(old.schemaVersion) || !old.banqi)
+      throw Error("未知存档版本");
     check(old.banqi, 32);
     const q = old.banqi.g.p;
     if (
@@ -291,12 +294,23 @@ export function migrate(old: Partial<State>): State {
       !Array.isArray(q.lost)
     )
       throw Error("翻翻棋存档异常");
-    return old as State;
+    if (old.schemaVersion === 3) {
+      validate(old.go!);
+      return old as State;
+    }
+    return {
+      ...old,
+      schemaVersion: 3,
+      rev: old.rev! + 1,
+      go: profile(),
+    } as State;
   }
   const next = {
     ...fresh(),
     music: old.sound ?? true,
     ...old,
+    go: profile(),
+    schemaVersion: 3,
     rev: old.rev! + 1,
     log: old.log!.map((entry, i) => ({
       ...entry,
@@ -311,7 +325,7 @@ export function migrate(old: Partial<State>): State {
   return next;
 }
 const db = () =>
-  openDB("forest-v1", 2, {
+  openDB("forest-v1", 3, {
     upgrade(d, version, _, tx) {
       // openDB 将升级失败传给 read；同时消费 idb 独立的事务完成信号。
       void tx.done.catch(() => undefined);
@@ -322,7 +336,7 @@ const db = () =>
       const store = tx.objectStore("profile");
       store
         .get(1)
-        .then((raw) => store.put(raw === undefined ? fresh() : migrate(raw), 1))
+        .then((raw) => store.put(migrate(raw), 1))
         .catch(() => {
           try {
             tx.abort();
@@ -336,7 +350,7 @@ export async function read(): Promise<State> {
   const d = await db();
   try {
     const raw = await d.get("profile", 1);
-    if (raw?.schemaVersion !== 2) throw Error("存档异常");
+    if (raw?.schemaVersion !== 3) throw Error("存档异常");
     return migrate(raw);
   } finally {
     d.close();

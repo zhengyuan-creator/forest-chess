@@ -19,7 +19,7 @@ try {
     await p.evaluate(
       async (pieces) =>
         new Promise((resolve, reject) => {
-          const req = indexedDB.open("forest-v1", 2);
+          const req = indexedDB.open("forest-v1", 3);
           req.onsuccess = () => {
             const db = req.result,
               t = db.transaction("profile", "readwrite"),

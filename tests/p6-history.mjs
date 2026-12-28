@@ -115,7 +115,7 @@ try {
   const data = await p.evaluate(
     () =>
       new Promise((resolve) => {
-        const r = indexedDB.open("forest-v1", 2);
+        const r = indexedDB.open("forest-v1", 3);
         r.onsuccess = () => {
           const d = r.result,
             q = d.transaction("profile").objectStore("profile").get(1);

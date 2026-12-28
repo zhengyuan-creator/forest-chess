@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import GoView from "./go/GoView.vue";
+import { adjust } from "./go/match";
+const goActivity = ref("");
+const green = ref(0);
+import { nextTick } from "vue";
 import { createAudio } from "./audio";
 import Bot from "./worker?worker&inline";
 import { shallowRef, ref, computed, watch, onMounted } from "vue";
@@ -206,8 +211,11 @@ let accept = () => {},
   worker: Worker | undefined,
   epoch = 0;
 const audio = createAudio();
-const activate = () => audio.activate(s.value, view.value === "play");
-watch([s, view], () => audio.sync(s.value, view.value === "play"));
+const activate = () =>
+  audio.activate(s.value, view.value === "play" || !!goActivity.value);
+watch([s, view, goActivity], () =>
+  audio.sync(s.value, view.value === "play" || !!goActivity.value),
+);
 function cancel() {
   epoch++;
   worker?.terminate();
@@ -239,12 +247,16 @@ async function write(f: (x: State) => void, after?: () => void) {
     count = elapsed;
   try {
     const current = isBlue.value ? d.banqi : d;
-    if (current.active) current.g.seconds += count;
+    if (view.value === "go") {
+      const m = goActivity.value === "study" ? d.go.study : d.go.m;
+      if (m && goActivity.value !== "lesson") m.seconds += count;
+    } else if (current.active) current.g.seconds += count;
     d.continuous = continuous;
     f(d);
     await save(d);
     elapsed -= count;
     s.value = d;
+    if (view.value === "go") await nextTick();
     selected.value = -1;
     after?.();
   } catch (e) {
@@ -472,14 +484,14 @@ onMounted(async () => {
   }
   setInterval(() => {
     if (
-      view.value === "play" &&
+      ((view.value === "play" && wallet.value.active) ||
+        (view.value === "go" && goActivity.value)) &&
       !document.hidden &&
-      wallet.value.active &&
       !msg.value &&
       !ask.value &&
       !busy.value
     ) {
-      elapsed++;
+      if (goActivity.value !== "lesson") elapsed++;
       continuous++;
       if (continuous >= s.value.cfg.minutes * 60) {
         continuous = 0;
@@ -497,7 +509,7 @@ onMounted(async () => {
       pin.value = "";
       recover.value = "";
       cancel();
-      if (wallet.value.active && elapsed) write(() => {});
+      if ((wallet.value.active && elapsed) || goActivity.value) write(() => {});
     } else think();
   });
 });
@@ -636,7 +648,7 @@ const toggles = {
   explain: "走错时解释",
 };
 function clearAll() {
-  confirmAction("清空两款游戏所有战绩、黄钻、蓝钻和存档？", () =>
+  confirmAction("清空三款游戏所有战绩、黄钻、蓝钻、绿钻、课堂和存档？", () =>
     confirmAction("无法撤销，确定清空？", () =>
       write(
         (x) => Object.assign(x, fresh(), { rev: x.rev }),
@@ -659,7 +671,7 @@ const summary = computed(() =>
 <template>
   <header
     :inert="!!(msg || ask || busy)"
-    v-if="view !== 'loading' && !(isBlue && view === 'play')"
+    v-if="view !== 'loading' && view !== 'go' && !(isBlue && view === 'play')"
   >
     <button v-if="view === 'home'" class="pad" @click="go('stats')">
       <i :style="face(s.face)"></i>{{ s.name }}
@@ -674,7 +686,22 @@ const summary = computed(() =>
       <Gem :class="{ blue: isBlue }" />{{ currency }} {{ wallet.cash }}
     </button>
   </header>
-  <main :inert="!!(msg || ask || busy)" :class="{ motion: s.animation }">
+  <main
+    :inert="!!(msg || ask || busy)"
+    :class="{ motion: s.animation, goRoot: view === 'go' }"
+  >
+    <GoView
+      v-if="view === 'go'"
+      :s="s"
+      :write="write"
+      :locked="!!(ask || msg || busy)"
+      :confirm="confirmAction"
+      :face="face"
+      @home="leave"
+      @message="msg = $event"
+      @activity="goActivity = $event"
+      @sound="audio.cue($event)"
+    />
     <section class="hall" v-if="view === 'home'">
       <h1>森林<span>棋乐园</span></h1>
       <div class="shelf">
@@ -709,6 +736,24 @@ const summary = computed(() =>
             <button @click="enter(!!i, 'rules')">
               {{ i ? "玩法" : "怎么玩" }}
             </button>
+          </div>
+        </article>
+        <article class="tile jade">
+          <div class="art">
+            <span class="coin">●</span><span class="coin">○</span
+            ><span class="coin">●</span>
+          </div>
+          <h2>中国围棋</h2>
+          <div class="row" @click="go('go')">
+            <Gem class="jade-gem" />绿钻 {{ s.go.cash }}　Lv.{{
+              levelOf(s.go.honor)
+            }}
+          </div>
+          <div>
+            <button class="action" @click="go('go')">围棋乐园</button
+            ><small v-if="s.go.m && ['play', 'review'].includes(s.go.m.phase)">
+              可续局</small
+            >
           </div>
         </article>
       </div>
@@ -1017,7 +1062,7 @@ const summary = computed(() =>
       /></label>
       <template v-if="admin">
         <label
-          >两款游戏赏罚<input type="checkbox" v-model="form.cfg.on"
+          >三款游戏赏罚<input type="checkbox" v-model="form.cfg.on"
         /></label>
         <label v-for="(n, j) in names"
           >{{ n }} 赢<input
@@ -1071,6 +1116,27 @@ const summary = computed(() =>
           "
         >
           调整
+        </button>
+        <label
+          >围棋绿钻 {{ s.go.cash }}<input type="number" v-model.number="green"
+        /></label>
+        <button
+          @click="
+            confirmAction(
+              '绿钻 ' +
+                s.go.cash +
+                ' → ' +
+                Math.max(0, s.go.cash + green) +
+                '，确认调整？',
+              () =>
+                write(
+                  (x) => adjust(x.go, green, '家长调整'),
+                  () => (green = 0),
+                ),
+            )
+          "
+        >
+          调整绿钻
         </button>
         <p><button @click="clearAll">清空游戏数据</button></p>
       </template>
